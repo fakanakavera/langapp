@@ -184,6 +184,11 @@ export default function MoneyHomeScreen() {
   const [scanCandidates, setScanCandidates] = useState<MoneySubcategory[]>([]);
   const [scannedBarcode, setScannedBarcode] = useState('');
   const [scanRequiresBarcodeMapping, setScanRequiresBarcodeMapping] = useState(false);
+  const [createFromBarcodeVisible, setCreateFromBarcodeVisible] = useState(false);
+  const [createBarcode, setCreateBarcode] = useState('');
+  const [createCategoryId, setCreateCategoryId] = useState<string | null>(null);
+  const [createItemName, setCreateItemName] = useState('');
+  const [createPrice, setCreatePrice] = useState('');
   const [batchMode, setBatchMode] = useState(false);
   const [batchDate, setBatchDate] = useState(localDateString(new Date()));
   const [batchCategoryId, setBatchCategoryId] = useState<string | null>(null);
@@ -952,7 +957,9 @@ export default function MoneyHomeScreen() {
         );
         return;
       }
-      const matches = data.subcategories.filter((subcategory) => subcategory.barcode === barcode);
+      const matches = data.subcategories.filter(
+        (subcategory) => subcategory.barcode === barcode && subcategory.category_id === batchCategoryId
+      );
       if (matches.length === 1) {
         setBatchPendingSubcategory(matches[0]);
         setBatchQuantity('1');
@@ -967,11 +974,19 @@ export default function MoneyHomeScreen() {
         scannerLocked.current = false;
         return;
       }
-      Alert.alert(
-        'No matching item',
-        'No saved item matches this barcode. Add it in the categories screen first.',
-        [{ text: 'OK', onPress: () => { scannerLocked.current = false; } }],
-      );
+      const category = data.categories.find((c) => c.id === batchCategoryId);
+      if (!batchCategoryId || !category) {
+        Alert.alert('No category selected', 'Choose a category first.');
+        scannerLocked.current = false;
+        return;
+      }
+      setCreateBarcode(barcode);
+      setCreateItemName('');
+      setCreateCategoryId(batchCategoryId);
+      setTransactionType(category.type);
+      setCreatePrice('');
+      setCreateFromBarcodeVisible(true);
+      scannerLocked.current = false;
       return;
     }
     setScannerVisible(false);
@@ -1012,9 +1027,19 @@ export default function MoneyHomeScreen() {
       scannerLocked.current = false;
       return;
     }
-    setScanCandidates(data.subcategories.filter((subcategory) => !subcategory.barcode));
-    setScanRequiresBarcodeMapping(true);
-    setScanChoiceVisible(true);
+    if (categoriesForType.length === 0) {
+      Alert.alert(
+        'No categories',
+        'Add a category for this type first, then scan again.',
+        [{ text: 'OK', onPress: () => { scannerLocked.current = false; } }],
+      );
+      return;
+    }
+    setCreateBarcode(barcode);
+    setCreateItemName('');
+    setCreateCategoryId(null);
+    setCreatePrice('');
+    setCreateFromBarcodeVisible(true);
     scannerLocked.current = false;
   };
 
@@ -1033,6 +1058,80 @@ export default function MoneyHomeScreen() {
     setBatchPendingSubcategory(null);
     setBatchQuantity('1');
     setBatchEditingQuantity(false);
+  };
+
+  const closeCreateFromBarcode = () => {
+    setCreateFromBarcodeVisible(false);
+    setCreateBarcode('');
+    setCreateCategoryId(null);
+    setCreateItemName('');
+    setCreatePrice('');
+  };
+
+  const handleCreateScannedItem = async () => {
+    const name = createItemName.trim();
+    if (!name) {
+      Alert.alert('Name required', 'Enter a name for the item.');
+      return;
+    }
+    if (!createCategoryId) {
+      Alert.alert('Category required', 'Choose a category for the item.');
+      return;
+    }
+    let amountMinor: number | null = null;
+    if (createPrice.trim() !== '') {
+      amountMinor = parseAmount(createPrice, preferences.currency);
+      if (amountMinor === null) {
+        Alert.alert(
+          'Check the price',
+          `Enter a positive amount${currencyDecimals(preferences.currency) ? ` with up to ${currencyDecimals(preferences.currency)} decimal places` : ''}.`,
+        );
+        return;
+      }
+    }
+    try {
+      await saveSubcategory({
+        categoryId: createCategoryId,
+        name,
+        amountMinor,
+        barcode: createBarcode,
+      });
+      const reloaded = await loadMoneyData(localDateString(periodStart), localDateString(periodEnd));
+      setData(reloaded);
+      setPreferences(reloaded.preferences);
+      const newSubcategory = reloaded.subcategories.find(
+        (sub) =>
+          sub.category_id === createCategoryId &&
+          sub.barcode === createBarcode &&
+          sub.name === name,
+      );
+      if (!newSubcategory) {
+        throw new Error('The item was saved but could not be reloaded.');
+      }
+      const category = reloaded.categories.find((c) => c.id === createCategoryId);
+      if (category) setTransactionType(category.type);
+      setCategoryId(createCategoryId);
+      setSubcategoryId(newSubcategory.id);
+      setDescription(newSubcategory.name);
+      setQuantity('1');
+      setAmount(
+        newSubcategory.amount_minor != null
+          ? String(newSubcategory.amount_minor / 10 ** currencyDecimals(preferences.currency))
+          : '',
+      );
+      if (batchMode) {
+        setBatchCategoryId(createCategoryId);
+        setBatchPendingSubcategory(newSubcategory);
+        setBatchQuantity('1');
+        setBatchEditingQuantity(false);
+      }
+      closeCreateFromBarcode();
+    } catch (caught) {
+      Alert.alert(
+        'Could not create item',
+        caught instanceof Error ? caught.message : String(caught),
+      );
+    }
   };
 
   const handleBatchCategorySelect = (categoryId: string | null) => {
@@ -2701,6 +2800,81 @@ export default function MoneyHomeScreen() {
         </View>
       </Modal>
 
+      {createFromBarcodeVisible && (
+        <Modal
+          visible={createFromBarcodeVisible}
+          animationType="slide"
+          presentationStyle="pageSheet"
+          onRequestClose={closeCreateFromBarcode}>
+          <View style={[styles.modal, { backgroundColor: theme.background }]}>
+            <View style={styles.modalHeader}>
+              <ThemedText type="subtitle" style={styles.modalTitle}>
+                Register scanned item
+              </ThemedText>
+              <Pressable onPress={closeCreateFromBarcode}>
+                <ThemedText style={{ color: theme.tint }}>Cancel</ThemedText>
+              </Pressable>
+            </View>
+            <ScrollView contentContainerStyle={styles.modalContent} keyboardShouldPersistTaps="handled">
+              <CardBlock style={[styles.modalCard, { backgroundColor: theme.backgroundElement }]}>
+                <ThemedText type="smallBold">Category</ThemedText>
+                {categoriesForType.map((category) => (
+                  <Pressable
+                    key={category.id}
+                    accessibilityRole="button"
+                    onPress={() => {
+                      setCreateCategoryId(category.id);
+                      setTransactionType(category.type);
+                      if (batchMode) setBatchCategoryId(category.id);
+                    }}
+                    style={[
+                      styles.createCategoryRow,
+                      {
+                        backgroundColor: createCategoryId === category.id ? theme.tint : theme.backgroundElement,
+                        borderColor: createCategoryId === category.id ? theme.tint : theme.backgroundSelected,
+                      },
+                    ]}>
+                    <ThemedText
+                      type="smallBold"
+                      style={{ color: createCategoryId === category.id ? '#fff' : theme.text }}>
+                      {category.name}
+                    </ThemedText>
+                    {createCategoryId === category.id && (
+                      <ThemedText style={{ color: 'rgba(255, 255, 255, 0.9)', fontSize: 14 }}>
+                        ✓
+                      </ThemedText>
+                    )}
+                  </Pressable>
+                ))}
+                {categoriesForType.length === 0 && (
+                  <ThemedText themeColor="textSecondary">
+                    No categories for this type yet. Add some first.
+                  </ThemedText>
+                )}
+                <ThemedText type="smallBold">Item name</ThemedText>
+                <TextInput
+                  value={createItemName}
+                  onChangeText={setCreateItemName}
+                  placeholder="Item name"
+                  placeholderTextColor={theme.textSecondary}
+                  style={[styles.input, { color: theme.text, borderColor: theme.backgroundSelected }]}
+                />
+                <ThemedText type="smallBold">Price ({preferences.currency})</ThemedText>
+                <TextInput
+                  keyboardType="decimal-pad"
+                  value={createPrice}
+                  onChangeText={setCreatePrice}
+                  placeholder={`Amount in ${preferences.currency} (optional)`}
+                  placeholderTextColor={theme.textSecondary}
+                  style={[styles.input, { color: theme.text, borderColor: theme.backgroundSelected }]}
+                />
+                <UiButton label="Create item" onPress={handleCreateScannedItem} />
+              </CardBlock>
+            </ScrollView>
+          </View>
+        </Modal>
+      )}
+
       {batchMode && !scannerVisible && !batchPendingSubcategory && (
         <Modal
           visible={true}
@@ -4076,6 +4250,16 @@ const styles = StyleSheet.create({
     marginTop: Spacing.one,
   },
   batchCategoryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: Spacing.three,
+    paddingVertical: Spacing.two,
+    borderWidth: 1,
+    borderRadius: 12,
+    marginBottom: Spacing.one,
+  },
+  createCategoryRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
