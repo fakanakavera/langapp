@@ -108,7 +108,7 @@ export default function MoneyHomeScreen() {
     periodStartDay: 1,
   });
   const [periodStartDraft, setPeriodStartDraft] = useState('1');
-  const [periodStart, setPeriodStart] = useState(() => getPeriodStart(new Date(), 1));
+  const [periodStart, setPeriodStart] = useState(() => new Date());
   const periodEnd = useMemo(
     () => getPeriodEnd(periodStart, preferences.periodStartDay),
     [periodStart, preferences.periodStartDay],
