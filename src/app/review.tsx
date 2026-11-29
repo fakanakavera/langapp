@@ -8,7 +8,15 @@ import { Screen } from '@/components/screen';
 import { ThemedText } from '@/components/themed-text';
 import { UiButton } from '@/components/ui-button';
 import { useTheme } from '@/hooks/use-theme';
-import { listCardStatsForDeck, listDueCards, listExamples, listKnownWords, mapFaceResponsesToRating, reviewCard } from '@/db/queries';
+import {
+  getShowCardImages,
+  listCardStatsForDeck,
+  listDueCards,
+  listExamples,
+  listKnownWords,
+  mapFaceResponsesToRating,
+  reviewCard,
+} from '@/db/queries';
 import type { CardStats } from '@/db/queries';
 import type { DueCard, FaceResponse } from '@/db/types';
 import { Rating } from '@/srs/scheduler';
@@ -24,6 +32,7 @@ export default function ReviewScreen() {
   const [rawQueue, setRawQueue] = useState<DueCard[]>([]);
   const [stats, setStats] = useState<Map<string, CardStats>>(new Map());
   const [loaded, setLoaded] = useState(false);
+  const [showImages, setShowImages] = useState(false);
   const [phraseTranslation, setPhraseTranslation] = useState('');
   const [exampleHint, setExampleHint] = useState('');
   const [knownWords, setKnownWords] = useState<KnownWord[]>([]);
@@ -31,10 +40,15 @@ export default function ReviewScreen() {
   const [sortAsc, setSortAsc] = useState(true);
 
   useEffect(() => {
-    Promise.all([listDueCards(deckId), listCardStatsForDeck(deckId ?? '')]).then(
-      ([cards, deckStats]) => {
+    Promise.all([
+      listDueCards(deckId),
+      listCardStatsForDeck(deckId ?? ''),
+      getShowCardImages(),
+    ]).then(
+      ([cards, deckStats, showCardImages]) => {
         setStats(new Map(deckStats.map((s) => [s.card_id, s])));
         setRawQueue(cards);
+        setShowImages(showCardImages);
         setLoaded(true);
       },
     );
@@ -163,6 +177,8 @@ export default function ReviewScreen() {
         key={current.id}
         card={current}
         hint={hint}
+        imageUrl={current?.image_url ?? null}
+        showImages={showImages}
         onComplete={onComplete}
       />
     </Screen>

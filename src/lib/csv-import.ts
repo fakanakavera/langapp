@@ -269,6 +269,7 @@ export function csvToBackupPayload(
         pos: '',
         gloss,
         notes: '',
+        image_url: null,
         created_at: nowIso,
       });
       inflections.push({
@@ -331,4 +332,46 @@ export function csvToBackupPayload(
     },
     dropped,
   };
+}
+
+export type ImageRow = { lemma: string; imageUrl: string };
+
+function isImageHeaderRow(word: string, imageUrl: string): boolean {
+  return word.trim().toLowerCase() === 'word' && imageUrl.trim().toLowerCase() === 'image_url';
+}
+
+/**
+ * Parse a two-column CSV of word, image URL. Header row `word,image_url` is
+ * skipped; blank URLs are dropped. Words are matched later by normalized
+ * lemma against existing entries.
+ */
+export function parseImageCsvRecords(text: string): { rows: ImageRow[]; skipped: number } {
+  const rows: ImageRow[] = [];
+  let skipped = 0;
+  const lines = text
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .filter((line) => !/^\s*```/.test(line));
+  for (const record of joinWrappedLines(lines)) {
+    if (!record.trim()) continue;
+    const fields = splitRecord(record);
+    if (!fields) {
+      skipped += 1;
+      continue;
+    }
+    const word = fields.front.trim();
+    const imageUrl = fields.back.replace(/"$/g, '').trim();
+    if (!word || isImageHeaderRow(word, imageUrl)) continue;
+    if (/["—–(]/.test(word)) {
+      skipped += 1;
+      continue;
+    }
+    if (!imageUrl) {
+      skipped += 1;
+      continue;
+    }
+    rows.push({ lemma: word, imageUrl });
+  }
+  return { rows, skipped };
 }

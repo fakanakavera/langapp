@@ -52,7 +52,8 @@
       ],
       "expo-sqlite",
       "expo-sharing",
-      "llama.rn"
+      "llama.rn",
+      "expo-image"
     ],
     "experiments": {
       "typedRoutes": true,

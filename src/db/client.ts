@@ -249,6 +249,17 @@ async function runMigrations(db: SQLite.SQLiteDatabase): Promise<void> {
     `);
   }
 
+  // --- New column: entries.image_url (word images, optional) ---
+  const entryCols = await db.getAllAsync<{ name: string }>(
+    "PRAGMA table_info(entries)"
+  );
+  const entryColumnSet = new Set(entryCols.map((c) => c.name));
+  if (!entryColumnSet.has('image_url')) {
+    await db.execAsync(`
+      ALTER TABLE entries ADD COLUMN image_url TEXT;
+    `);
+  }
+
   // Reader books + tapped unknown words (fresh installs get these from
   // SCHEMA_SQL; older installs pick them up here).
   await db.execAsync(`

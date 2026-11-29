@@ -179,7 +179,7 @@ export async function listDueCards(deckId?: string): Promise<DueCard[]> {
   const now = nowIso();
   if (deckId) {
     const rows = await db.getAllAsync<any>(
-      `SELECT c.*, e.lemma, e.gloss, d.name AS deck_name
+      `SELECT c.*, e.lemma, e.gloss, e.image_url, d.name AS deck_name
        FROM cards c
        JOIN entries e ON e.id = c.entry_id
        JOIN decks d ON d.id = c.deck_id
@@ -191,7 +191,7 @@ export async function listDueCards(deckId?: string): Promise<DueCard[]> {
     return rows.map(mapCardRow) as DueCard[];
   }
   const rows = await db.getAllAsync<any>(
-    `SELECT c.*, e.lemma, e.gloss, d.name AS deck_name
+    `SELECT c.*, e.lemma, e.gloss, e.image_url, d.name AS deck_name
      FROM cards c
      JOIN entries e ON e.id = c.entry_id
      JOIN decks d ON d.id = c.deck_id
@@ -206,7 +206,7 @@ export async function listQuizDueCards(deckId?: string): Promise<DueCard[]> {
   const now = nowIso();
   const rows = deckId
     ? await getDb().getAllAsync<any>(
-        `SELECT c.*, e.lemma, e.gloss, d.name AS deck_name
+        `SELECT c.*, e.lemma, e.gloss, e.image_url, d.name AS deck_name
          FROM cards c
          JOIN entries e ON e.id = c.entry_id
          JOIN decks d ON d.id = c.deck_id
@@ -216,7 +216,7 @@ export async function listQuizDueCards(deckId?: string): Promise<DueCard[]> {
         now,
       )
     : await getDb().getAllAsync<any>(
-        `SELECT c.*, e.lemma, e.gloss, d.name AS deck_name
+        `SELECT c.*, e.lemma, e.gloss, e.image_url, d.name AS deck_name
          FROM cards c
          JOIN entries e ON e.id = c.entry_id
          JOIN decks d ON d.id = c.deck_id
@@ -270,7 +270,7 @@ export async function listAllEntries(): Promise<DeckEntry[]> {
 
 export async function listCardsForDeck(deckId: string): Promise<DueCard[]> {
   const rows = await getDb().getAllAsync<any>(
-    `SELECT c.*, e.lemma, e.gloss, d.name AS deck_name
+    `SELECT c.*, e.lemma, e.gloss, e.image_url, d.name AS deck_name
      FROM cards c
      JOIN entries e ON e.id = c.entry_id
      JOIN decks d ON d.id = c.deck_id
@@ -457,6 +457,7 @@ export async function addVocabulary(input: {
     pos: input.pos?.trim() ?? '',
     gloss,
     notes: input.notes?.trim() ?? '',
+    image_url: null,
     created_at: createdAt,
   };
 
@@ -1120,6 +1121,60 @@ export async function importPhrasesForDecks(input: {
   });
 
   return { added, matched, unmatched };
+}
+
+export type ImageImportResult = {
+  updated: number;
+  unmatched: string[];
+};
+
+/**
+ * Bulk-set image URLs on entries matched by normalized lemma. Only entries
+ * that have at least one card in any deck are eligible, so images only
+ * attach to words the user actually studies. Exact re-imports are safe —
+ * updating the same URL twice is a no-op.
+ */
+export async function importEntryImages(input: {
+  rows: { lemma: string; imageUrl: string }[];
+}): Promise<ImageImportResult> {
+  const db = getDb();
+  const rows = await db.getAllAsync<{ id: string; lemma: string }>(
+    `SELECT e.id, e.lemma
+     FROM entries e
+     JOIN cards c ON c.entry_id = e.id
+     GROUP BY e.id`,
+  );
+  const byLemma = new Map<string, string>(); // normalized lemma -> entry_id
+  for (const row of rows) {
+    const key = normalizeRussian(stripAccents(row.lemma)).toLocaleLowerCase('ru-RU');
+    if (key && !byLemma.has(key)) byLemma.set(key, row.id);
+  }
+
+  let updated = 0;
+  const unmatched: string[] = [];
+
+  await db.withTransactionAsync(async () => {
+    for (const row of input.rows) {
+      const text = row.imageUrl.trim();
+      if (!text) continue;
+
+      const key = normalizeRussian(stripAccents(row.lemma)).toLocaleLowerCase('ru-RU');
+      const entryId = byLemma.get(key);
+      if (!entryId) {
+        unmatched.push(row.lemma);
+        continue;
+      }
+
+      await db.runAsync(
+        `UPDATE entries SET image_url = ? WHERE id = ?`,
+        text,
+        entryId,
+      );
+      updated += 1;
+    }
+  });
+
+  return { updated, unmatched };
 }
 
 export type WordWithoutPhrase = {
@@ -2364,6 +2419,36 @@ export async function setBookMinTranslationTier(tier: number): Promise<number> {
     String(clamped),
   ]);
   return clamped;
+}
+
+export const DEFAULT_SHOW_CARD_IMAGES = true;
+
+export async function getShowCardImages(): Promise<boolean> {
+  try {
+    const row = await getDb().getFirstAsync<{ value: string }>(
+      'SELECT value FROM meta WHERE key = ?',
+      'show_card_images',
+    );
+    return row ? row.value === '1' : DEFAULT_SHOW_CARD_IMAGES;
+  } catch {
+    return DEFAULT_SHOW_CARD_IMAGES;
+  }
+}
+
+export async function setShowCardImages(enabled: boolean): Promise<boolean> {
+  await getDb().runAsync('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', [
+    'show_card_images',
+    enabled ? '1' : '0',
+  ]);
+  return enabled;
+}
+
+export async function setEntryImageUrl(entryId: string, url: string | null): Promise<void> {
+  await getDb().runAsync(
+    'UPDATE entries SET image_url = ? WHERE id = ?',
+    url ?? null,
+    entryId,
+  );
 }
 
 /**

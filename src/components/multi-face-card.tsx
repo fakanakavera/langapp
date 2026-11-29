@@ -1,5 +1,6 @@
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
+import { Image as ExpoImage } from 'expo-image';
 
 import { ThemedText } from '@/components/themed-text';
 import { UiButton } from '@/components/ui-button';
@@ -9,6 +10,8 @@ import { speakRussian, stopSpeech } from '@/lib/speech';
 export type MultiFaceCardProps = {
   card: DueCard;
   hint: string;
+  imageUrl: string | null;
+  showImages: boolean;
   onComplete: (history: FaceResponse[]) => void;
 };
 
@@ -25,6 +28,8 @@ type Face3Response = 'no_idea' | 'vague_idea' | 'knew_confirm';
 export function MultiFaceCard({
   card,
   hint,
+  imageUrl,
+  showImages,
   onComplete,
 }: MultiFaceCardProps) {
   // Every card always starts at face 1. `key={card.id}` in the parent
@@ -33,11 +38,13 @@ export function MultiFaceCard({
   const [shownCardId, setShownCardId] = React.useState(card.id);
   const [currentFace, setCurrentFace] = React.useState<1 | 2 | 3>(1);
   const [faceHistory, setFaceHistory] = React.useState<FaceResponse[]>([]);
+  const [imageError, setImageError] = React.useState(false);
 
   if (shownCardId !== card.id) {
     setShownCardId(card.id);
     setCurrentFace(1);
     setFaceHistory([]);
+    setImageError(false);
   }
 
   // Time-to-answer: stamped when each face is shown, so the history
@@ -160,6 +167,8 @@ export function MultiFaceCard({
   }
 
   function renderFace3() {
+    const shouldShowImage = showImages && !!imageUrl && !imageError;
+    const shouldShowPlaceholder = showImages && (!imageUrl || imageError);
     return (
       <View style={styles.faceContainer} key="face3">
         <View style={styles.content}>
@@ -172,6 +181,23 @@ export function MultiFaceCard({
           <ThemedText themeColor="textSecondary" style={styles.meaningText}>
             {card.back}
           </ThemedText>
+          {shouldShowImage && (
+            <View style={styles.imageContainer}>
+              <ExpoImage
+                style={styles.image}
+                source={{ uri: imageUrl }}
+                resizeMode="contain"
+                onError={() => setImageError(true)}
+              />
+            </View>
+          )}
+          {shouldShowPlaceholder && (
+            <View style={styles.placeholderContainer}>
+              <ThemedText type="small" themeColor="textSecondary">
+                No image
+              </ThemedText>
+            </View>
+          )}
         </View>
         <View style={styles.buttonRow}>
           <UiButton
@@ -289,6 +315,19 @@ const styles = StyleSheet.create({
     marginTop: Spacing.half,
     // Same two-line reserve as the phrase, for the same reason.
     minHeight: 64,
+  },
+  imageContainer: {
+    marginTop: Spacing.two,
+    alignItems: 'center',
+  },
+  image: {
+    width: 120,
+    height: 120,
+    borderRadius: 12,
+  },
+  placeholderContainer: {
+    marginTop: Spacing.two,
+    alignItems: 'center',
   },
   buttonRow: {
     flexDirection: 'row',

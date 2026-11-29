@@ -23,7 +23,9 @@ import { normalizeRussian, stripAccents } from '@/morphology/dictionary';
 import {
   deckNameExists,
   getBookMinTranslationTier,
+  getShowCardImages,
   getStudyingLimit,
+  importEntryImages,
   listAllEntries,
   listDeckSummaries,
   listUserDictionary,
@@ -31,12 +33,14 @@ import {
   importPhrasesForDecks,
   removeUserDictionaryEntry as removeUserDictEntry,
   setBookMinTranslationTier,
+  setShowCardImages,
   setStudyingLimit,
   unlockNextCards,
   upsertUserDictionaryEntry,
 } from '@/db/queries';
 import type { DeckSummary } from '@/db/types';
 import type { UserDictionaryEntry, WordWithoutPhrase } from '@/db/queries';
+import { parseImageCsvRecords } from '@/lib/csv-import';
 import { parsePhraseText } from '@/lib/phrase-import';
 import { useTheme } from '@/hooks/use-theme';
 import { useDatabase } from '@/providers/database-provider';
@@ -54,6 +58,7 @@ export default function SettingsScreen() {
   const [deckName, setDeckName] = useState('');
   const [checked, setChecked] = useState<{ name: string; taken: boolean } | null>(null);
   const [decks, setDecks] = useState<DeckSummary[]>([]);
+  const [showImages, setShowImages] = useState(false);
   const [studyingLimit, setStudyingLimitState] = useState<number | null>(null);
   const [limitDraft, setLimitDraft] = useState('');
   const [savingLimit, setSavingLimit] = useState(false);
@@ -85,10 +90,29 @@ export default function SettingsScreen() {
   const [phraseSkipped, setPhraseSkipped] = useState(0);
   const [phraseBusy, setPhraseBusy] = useState(false);
 
+  // Import word images from CSV
+  const [imageFiles, setImageFiles] = useState<PickedFile[]>([]);
+  const [imageRows, setImageRows] = useState<{ lemma: string; imageUrl: string }[]>([]);
+  const [imageSkipped, setImageSkipped] = useState(0);
+  const [imageBusy, setImageBusy] = useState(false);
+
   function toggleDeck(deckId: string) {
     setSelectedDeckIds((prev) =>
       prev.includes(deckId) ? prev.filter((id) => id !== deckId) : [...prev, deckId],
     );
+  }
+
+  async function onToggleShowImages() {
+    const next = !showImages;
+    try {
+      await setShowCardImages(next);
+      setShowImages(next);
+    } catch (error) {
+      Alert.alert(
+        'Could not update setting',
+        error instanceof Error ? error.message : String(error),
+      );
+    }
   }
 
   async function onGenerateWordList() {
@@ -203,6 +227,74 @@ export default function SettingsScreen() {
     }
   }
 
+  async function onImagePickFiles() {
+    setImageBusy(true);
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ['text/csv', 'text/plain', '.csv', '.txt'],
+        copyToCacheDirectory: true,
+        multiple: true,
+      });
+      if (result.canceled || result.assets.length === 0) return;
+
+      const files: PickedFile[] = result.assets.map((asset: { name?: string | null; uri: string }) => ({
+        name: asset.name ?? 'Images',
+        uri: asset.uri,
+      }));
+
+      const byKey = new Map<string, { lemma: string; imageUrl: string }>();
+      let totalSkipped = 0;
+      for (const file of files) {
+        const text = await new File(file.uri).text();
+        const parsed = parseImageCsvRecords(text);
+        totalSkipped += parsed.skipped;
+        for (const row of parsed.rows) {
+          const key = row.lemma.toLocaleLowerCase('ru-RU');
+          if (!byKey.has(key)) byKey.set(key, row);
+        }
+      }
+
+      setImageFiles(files);
+      setImageRows([...byKey.values()]);
+      setImageSkipped(totalSkipped);
+    } catch (error) {
+      Alert.alert('Could not read file', error instanceof Error ? error.message : String(error));
+    } finally {
+      setImageBusy(false);
+    }
+  }
+
+  async function onImageImport() {
+    if (imageRows.length === 0) return;
+    setImageBusy(true);
+    try {
+      const result = await importEntryImages({ rows: imageRows });
+
+      const lines: string[] = [];
+      lines.push(
+        `Added image${result.updated === 1 ? '' : 's'} to ${result.updated} word${result.updated === 1 ? '' : 's'}.`,
+      );
+      if (result.unmatched.length) {
+        lines.push(
+          `${result.unmatched.length} word${result.unmatched.length === 1 ? '' : 's'} not found in any deck and were skipped:`,
+        );
+        lines.push(result.unmatched.join(', '));
+      }
+      if (imageSkipped) {
+        lines.push(`${imageSkipped} line${imageSkipped === 1 ? '' : 's'} in the file couldn't be parsed and were skipped.`);
+      }
+
+      Alert.alert('Images imported', lines.join('\n\n'));
+      setImageFiles([]);
+      setImageRows([]);
+      setImageSkipped(0);
+    } catch (error) {
+      Alert.alert('Import failed', error instanceof Error ? error.message : String(error));
+    } finally {
+      setImageBusy(false);
+    }
+  }
+
   useEffect(() => {
     let cancelled = false;
     Promise.all([
@@ -210,8 +302,9 @@ export default function SettingsScreen() {
       getStudyingLimit(),
       getBookMinTranslationTier(),
       listUserDictionary(),
+      getShowCardImages(),
     ]).then(
-      ([rows, limit, tier, dict]) => {
+      ([rows, limit, tier, dict, showCardImages]) => {
         if (cancelled) return;
         setDecks(rows);
         setStudyingLimitState(limit);
@@ -219,6 +312,7 @@ export default function SettingsScreen() {
         setBookTierState(tier);
         setTierDraft(String(tier));
         setUserDictState(dict);
+        setShowImages(showCardImages);
       },
       (error) => {
         if (!cancelled) {
@@ -654,6 +748,81 @@ export default function SettingsScreen() {
       </CardBlock>
 
       <CardBlock>
+        <ThemedText type="smallBold">Word images</ThemedText>
+        <ThemedText type="small" themeColor="textSecondary">
+          Show a picture on the meaning face of each card during review, and under
+          the word in the recall drill. One image per word — it shows in every deck
+          that word appears in.
+        </ThemedText>
+        <Pressable
+          style={styles.toggleRow}
+          onPress={onToggleShowImages}>
+          <ThemedText type="small" themeColor="textSecondary">
+            {showImages ? '■' : '□'}
+            {' '}
+            Show images on cards
+          </ThemedText>
+        </Pressable>
+        <UiButton
+          label="Import images from CSV"
+          variant="secondary"
+          onPress={onImagePickFiles}
+          disabled={imageBusy}
+        />
+        {imageFiles.length > 0 ? (
+          <>
+            <ThemedText type="smallBold">Files</ThemedText>
+            {imageFiles.map((file) => (
+              <CardBlock key={file.uri}>
+                <ThemedText type="small">{file.name}</ThemedText>
+              </CardBlock>
+            ))}
+            <UiButton
+              label="Clear"
+              variant="secondary"
+              onPress={() => {
+                setImageFiles([]);
+                setImageRows([]);
+                setImageSkipped(0);
+              }}
+              disabled={imageBusy}
+            />
+          </>
+        ) : null}
+        {imageRows.length > 0 ? (
+          <>
+            <ThemedText type="smallBold">
+              Images to import ({imageRows.length})
+            </ThemedText>
+            {imageRows.slice(0, 30).map((row, i) => (
+              <CardBlock key={i}>
+                <ThemedText type="smallBold">{row.lemma}</ThemedText>
+                <ThemedText type="small" themeColor="textSecondary">
+                  {row.imageUrl}
+                </ThemedText>
+              </CardBlock>
+            ))}
+            {imageRows.length > 30 ? (
+              <ThemedText type="small" themeColor="textSecondary">
+                …and {imageRows.length - 30} more
+              </ThemedText>
+            ) : null}
+            <UiButton
+              label={`Import ${imageRows.length} image${imageRows.length === 1 ? '' : 's'}`}
+              disabled={imageBusy || imageRows.length === 0}
+              onPress={onImageImport}
+            />
+          </>
+        ) : null}
+        <ThemedText type="small" themeColor="textSecondary">
+          CSV format: <ThemedText type="small" themeColor="textSecondary">word,image_url</ThemedText>
+          {' '}
+          One row per word. Matches words by spelling against your existing decks —
+          no deck remaking, and existing cards are untouched.
+        </ThemedText>
+      </CardBlock>
+
+      <CardBlock>
         <ThemedText type="smallBold">Backup</ThemedText>
         <ThemedText type="small" themeColor="textSecondary">
           Export a full JSON backup, or import a file into a new named deck. Importing never
@@ -905,6 +1074,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: 4,
+  },
+  toggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 4,
+    gap: 8,
   },
   wordList: {
     paddingHorizontal: 16,

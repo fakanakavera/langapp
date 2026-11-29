@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS entries (
   pos TEXT NOT NULL DEFAULT '',
   gloss TEXT NOT NULL,
   notes TEXT NOT NULL DEFAULT '',
+  image_url TEXT,
   created_at TEXT NOT NULL
 );
 

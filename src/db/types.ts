@@ -15,6 +15,7 @@ export type Entry = {
   pos: string;
   gloss: string;
   notes: string;
+  image_url: string | null;
   created_at: string;
 };
 
@@ -102,6 +103,7 @@ export type DueCard = CardRow & {
   lemma: string;
   gloss: string;
   deck_name: string;
+  image_url: string | null;
 };
 
 export type Book = {

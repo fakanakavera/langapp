@@ -8,11 +8,12 @@ import { ThemedText } from '@/components/themed-text';
 import { UiButton } from '@/components/ui-button';
 import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { getDeck, listCardStatsForDeck, listDueCards } from '@/db/queries';
+import { getDeck, getShowCardImages, listCardStatsForDeck, listDueCards } from '@/db/queries';
 import type { CardStats } from '@/db/queries';
 import type { Deck, DueCard } from '@/db/types';
 import { sortCards, type CardSortKey, CARD_SORT_DEFAULT_ASC, CARD_SORT_OPTIONS } from '@/lib/card-sort';
 import { speakEnglish, speakRussian, stopSpeech, toSpokenEnglish } from '@/lib/speech';
+import { Image as ExpoImage } from 'expo-image';
 
 function shuffle<T>(items: T[]): T[] {
   const arr = [...items];
@@ -37,6 +38,7 @@ export default function RecallScreen() {
   const [rawQueue, setRawQueue] = useState<DueCard[]>([]);
   const [stats, setStats] = useState<Map<string, CardStats>>(new Map());
   const [loaded, setLoaded] = useState(false);
+  const [showImages, setShowImages] = useState(false);
   const [index, setIndex] = useState(0);
   const [mode, setMode] = useState<'en' | 'ru' | 'both'>('en');
   const [autoAdvance, setAutoAdvance] = useState(false);
@@ -47,12 +49,18 @@ export default function RecallScreen() {
   useEffect(() => {
     if (!id) return;
     let cancelled = false;
-    Promise.all([getDeck(id), listDueCards(id), listCardStatsForDeck(id)]).then(
-      ([nextDeck, due, deckStats]) => {
+    Promise.all([
+      getDeck(id),
+      listDueCards(id),
+      listCardStatsForDeck(id),
+      getShowCardImages(),
+    ]).then(
+      ([nextDeck, due, deckStats, showCardImages]) => {
         if (cancelled) return;
         setDeck(nextDeck);
         setStats(new Map(deckStats.map((s) => [s.card_id, s])));
         setRawQueue(due);
+        setShowImages(showCardImages);
         setLoaded(true);
       },
     ).catch(() => {
@@ -211,6 +219,15 @@ export default function RecallScreen() {
       <ThemedText type="title" style={styles.wordText}>
         {current.front}
       </ThemedText>
+      {showImages && current?.image_url && (
+        <View style={styles.imageContainer}>
+          <ExpoImage
+            style={styles.recallImage}
+            source={{ uri: current.image_url }}
+            resizeMode="contain"
+          />
+        </View>
+      )}
       <View style={styles.toggleRow}>
         <UiButton
           label="EN"
@@ -283,6 +300,15 @@ const styles = StyleSheet.create({
   wordText: {
     fontSize: 36,
     textAlign: 'center',
+  },
+  imageContainer: {
+    marginTop: 16,
+    alignItems: 'center',
+  },
+  recallImage: {
+    width: 120,
+    height: 120,
+    borderRadius: 12,
   },
   toggleRow: {
     flexDirection: 'row',
